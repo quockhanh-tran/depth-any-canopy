@@ -25,6 +25,7 @@ from prediction_map import resolve_prediction_layouts, merge_region_predictions
 from carbon_stock import save_patch_carbon
 from evaluate_rh98 import write_test_report
 from halo import prediction_core, crop_core
+from canopy_weights import canopy_encoder_weights
 
 
 class DepthAnythingV2Module(LightningModule):
@@ -80,9 +81,7 @@ class DepthAnythingV2Module(LightningModule):
                     state_dict = torch.load(path, map_location="cpu", weights_only=True)
                 elif pretrained_from == "depth-anycanopy":
                     path = "/kaggle/input/datasets/khanhtq2101/gedi-canopy-height-hoanglien/depth_any_canopy_small.safetensors"
-                    state_dict = {k: v for k, v in load_file(path).items() if k.startswith("pretrained.")}
-                    if not state_dict:
-                        raise ValueError(f"No local encoder weights found in {path}. Check the checkpoint format.")
+                    state_dict = canopy_encoder_weights(load_file(path))
                 else:
                     raise ValueError(f"Unknown pretrained source: {pretrained_from}")
                 self._load_multispectral_weights(state_dict, "pretrained.patch_embed.proj.weight")
