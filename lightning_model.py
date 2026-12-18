@@ -74,38 +74,36 @@ class DepthAnythingV2Module(LightningModule):
 
         if pretrained:
             if not use_huggingface:
-                # pretrained_from = f"base-checkpoints/{encoder}.pth"
-                pretrained_from = "/kaggle/input/datasets/khanhtq2101/gedi-canopy-height-hoanglien/depth_any_canopy_small.safetensors"
-                self.model = DepthAnythingV2(**{**self.model_configs[encoder]})
-
-                state_dict = load_file(pretrained_from)
-                self.model.load_state_dict(
-                    {
-                        k: v
-                        for k, v in state_dict.items()
-                        if "pretrained" in k
-                    },
-                    strict=False,
-                )
-                # self.model.load_state_dict(
-                #     {
-                #         k: v
-                #         for k, v in torch.load(pretrained_from, map_location="cpu").items()
-                #         if "pretrained" in k
-                #     },
-                #     strict=False,
-                # )
+                self.model = DepthAnythingV2(**self.model_configs[encoder])
+                if pretrained_from == "depth-anything":
+                    path = Path("base-checkpoints") / f"depth_anything_v2_{encoder}.pth"
+                    state_dict = torch.load(path, map_location="cpu", weights_only=True)
+                elif pretrained_from == "depth-anycanopy":
+                    path = "/kaggle/input/datasets/khanhtq2101/gedi-canopy-height-hoanglien/depth_any_canopy_small.safetensors"
+                    state_dict = {k: v for k, v in load_file(path).items() if k.startswith("pretrained.")}
+                    if not state_dict:
+                        raise ValueError(f"No local encoder weights found in {path}. Check the checkpoint format.")
+                else:
+                    raise ValueError(f"Unknown pretrained source: {pretrained_from}")
+                self._load_multispectral_weights(state_dict, "pretrained.patch_embed.proj.weight")
             else:
-                if pretrained_from == "depth-anycanopy":
-                    print("Loading model from Hugging Face: {}".format(self.size_map[encoder]))
-                    self.model = transformers.AutoModelForDepthEstimation.from_pretrained(
-                        self.size_map[encoder], cache_dir="cache"
-                    ).train()
-                elif pretrained_from == "depth-anything":
-                    print("Loading model from Hugging Face: {}".format("depth-anything/Depth-Anything-V2-Small-hf"))
-                    self.model = transformers.AutoModelForDepthEstimation.from_pretrained(
-                        "depth-anything/Depth-Anything-V2-Small-hf", cache_dir="cache"
-                    ).train()
+                size = {"vits": "Small", "vitb": "Base", "vitl": "Large"}[encoder]
+                source = {
+                    "depth-anycanopy": f"DarthReca/depth-any-canopy-{size.lower()}",
+                    "depth-anything": f"depth-anything/Depth-Anything-V2-{size}-hf",
+                }[pretrained_from]
+                print(f"Loading model from Hugging Face: {source}")
+                factory = transformers.AutoModelForDepthEstimation
+                checkpoint = factory.from_pretrained(source, cache_dir="cache")
+                if checkpoint.config.backbone_config.num_channels == 3:
+                    checkpoint.config.backbone_config.num_channels = 12
+                    self.model = factory.from_config(checkpoint.config)
+                    self._load_multispectral_weights(
+                        checkpoint.state_dict(), "backbone.embeddings.patch_embeddings.projection.weight"
+                    )
+                else:
+                    self.model = checkpoint
+                self.model.train()
         else:
             config = transformers.AutoConfig.from_pretrained(
                 self.size_map[encoder],
@@ -164,6 +162,21 @@ class DepthAnythingV2Module(LightningModule):
             "optimizer": optimizer,
             "lr_scheduler": {"scheduler": scheduler, "interval": "step"},
         }
+
+    def _load_multispectral_weights(self, state_dict, projection):
+        target = self.model.state_dict()
+        weight = state_dict[projection]
+        expected = target[projection].shape
+        if weight.shape != expected and weight.shape == (expected[0], 3, *expected[2:]):
+            del state_dict[projection]
+            print(f"Skipping RGB {projection}: {tuple(weight.shape)} -> {tuple(expected)}")
+        missing, unexpected = self.model.load_state_dict(state_dict, strict=False)
+        allowed = {projection}
+        if not self.use_huggingface and self.hparams.pretrained_from == "depth-anycanopy":
+            allowed.update(k for k in target if k.startswith("depth_head."))
+        if set(missing) - allowed or unexpected:
+            raise ValueError(f"Incompatible checkpoint: missing={set(missing) - allowed}, unexpected={unexpected}")
+        print(f"Loaded {len(state_dict)} pretrained tensors")
 
     def training_step(self, batch, batch_idx):
         img, depth = self._preprocess_batch(batch)
