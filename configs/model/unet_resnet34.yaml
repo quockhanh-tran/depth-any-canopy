@@ -1,0 +1,7 @@
+defaults:
+  - depthany_small
+  - _self_
+
+encoder: unet_resnet34
+pretrained_from: imagenet
+use_huggingface: false

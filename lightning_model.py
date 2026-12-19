@@ -58,8 +58,8 @@ class DepthAnythingV2Module(LightningModule):
 
     def __init__(
         self,
-        encoder: Literal["vits", "vitb", "vitl", "vitg"],
-        pretrained_from: Literal["depth-anything", "depth-anycanopy"],
+        encoder: Literal["vits", "vitb", "vitl", "vitg", "unet_resnet34"],
+        pretrained_from: Literal["depth-anything", "depth-anycanopy", "imagenet"],
         min_depth: float = 1e-4,
         max_depth: float = 30.0,
         lr: float = 0.000005,
@@ -73,7 +73,13 @@ class DepthAnythingV2Module(LightningModule):
         self.prediction_root = Path("inference_predictions")
         self.use_huggingface = use_huggingface
 
-        if pretrained:
+        if encoder == "unet_resnet34":
+            from model.unet_resnet34 import UNetResNet34
+
+            if use_huggingface or (pretrained and pretrained_from != "imagenet"):
+                raise ValueError("Use model=unet_resnet34 with torchvision ImageNet weights")
+            self.model = UNetResNet34(pretrained=pretrained)
+        elif pretrained:
             if not use_huggingface:
                 self.model = DepthAnythingV2(**self.model_configs[encoder])
                 if pretrained_from == "depth-anything":
