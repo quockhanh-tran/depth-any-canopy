@@ -58,6 +58,11 @@ def run(cfg):
     if cfg.dataset.all_train_data:
         raise ValueError("Set dataset.all_train_data=false to keep test patches held out")
     regions = training_regions(cfg.dataset.regions) if cfg.get("study_areas") is not None else None
+    from kaggle_inputs import resolve_kaggle_inputs
+    configured = cfg.dataset.regions
+    if regions is None:
+        regions = configured.split("-") if isinstance(configured, str) else configured
+    resolve_kaggle_inputs(cfg.dataset, regions)
     data = make_data_module(cfg.dataset, regions)
     data.setup("fit")
     data.setup("test")
@@ -77,4 +82,3 @@ if __name__ == "__main__":
     import hydra
 
     hydra.main(config_path="configs", config_name="random_forest", version_base=None)(run)()
-
